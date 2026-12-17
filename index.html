@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>숨에 관한 모든 것</title>
+<meta name="claude:search" content="숨(호흡)을 주제로 한 책 원고 전문을 흰 바탕 검은 글자로 화면 가득 짠 인터랙티브 타이포그래피 웹. 누르거나 숨을 불면 글 한가운데 원형 숨구멍이 열리고, 스크롤하면 글줄이 방사형으로 뻗고, 키보드로 타자하며 행을 끊고, 마우스를 올리면 글이 소용돌이처럼 조여든다. 실험적 웹 출판, 키네틱 타이포그래피.">
+<style>
+@font-face{font-family:"MinBuri";src:url("MinBuri-Regular.woff2") format("woff2");font-weight:400;font-display:block}
+@font-face{font-family:"MinBuri";src:url("MinBuri-Medium.woff2") format("woff2");font-weight:500;font-display:block}
+@font-face{font-family:"MinBuri";src:url("MinBuri-Bold.woff2") format("woff2");font-weight:700;font-display:block}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#fff;font-family:"MinBuri",sans-serif;-webkit-font-smoothing:antialiased;user-select:none}
+canvas{position:fixed;inset:0;display:block;touch-action:none}
+.ui{position:fixed;color:#000;font-size:12px;letter-spacing:.02em;line-height:1.5;pointer-events:none;transition:opacity .6s}
+#brand{top:22px;left:26px;font-weight:500}
+#hud{top:22px;right:26px;font-weight:500;text-align:right}
+html.dark{background:#000}
+html.dark body{filter:invert(1)}
+#breath{position:fixed;right:18px;bottom:16px;display:flex;align-items:center;gap:9px;background:#fff;border:0;border-radius:20px;padding:6px 8px 6px 10px;cursor:pointer;font:inherit;font-family:"MinBuri",sans-serif;font-size:12px;font-weight:500;color:#000;letter-spacing:.02em;z-index:5}
+#breath .o{width:18px;height:18px;border:1px solid #000;border-radius:50%;display:grid;place-items:center}
+#breath .o i{display:block;width:4px;height:4px;border-radius:50%;background:#000;transition:width .9s cubic-bezier(.3,0,.2,1),height .9s cubic-bezier(.3,0,.2,1)}
+html.dark #breath .o i{width:18px;height:18px}
+#breath:hover .o i{width:8px;height:8px}
+html.dark #breath:hover .o i{width:14px;height:14px}
+#hint{display:none}
+#next{display:none;bottom:18px;right:22px;pointer-events:auto;cursor:pointer;background:none;border:0;font:inherit;color:#000;font-weight:500;padding:6px 8px;opacity:.4}
+#next:hover{opacity:1}
+#end{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:48px;background:#fff;color:#000}
+#end h1{font-weight:500;font-size:clamp(16px,1.6vw,22px);letter-spacing:-.01em}
+#shots{display:flex;gap:14px}
+#shots figure{display:flex;flex-direction:column;gap:8px;align-items:center;font-size:12px;opacity:.85}
+#shots img{width:clamp(90px,12vw,170px);aspect-ratio:1;object-fit:cover}
+#end .btns{display:flex;gap:26px}
+#end button{background:none;border:0;border-bottom:1px solid #000;color:#000;font:inherit;font-size:clamp(15px,1.3vw,19px);padding:4px 0;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="brand" class="ui">숨에 관한 모든 것</div>
+<div id="hud" class="ui"></div>
+<button id="breath" title="바탕 바꾸기"><span class="lb">날숨</span><span class="o"><i></i></span></button>
+<div id="hint" class="ui"></div>
+<button id="next" class="ui">다음 →</button>
+<div id="end">
+  <button id="restart">첫 숨으로</button>
+</div>
+<script src="book.js"></script>
+<script>
+/* =========================================================
+   숨에 관한 모든 것 — 웹 초안
+   ← / → : 이전·다음 화면   Esc : 처음으로
+   5장에서 마이크가 없으면 스페이스바를 누르는 동안 = 날숨
+   ========================================================= */
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const hud = document.getElementById('hud'), hint = document.getElementById('hint');
+const nextBtn = document.getElementById('next'), endEl = document.getElementById('end');
+let W = 0, H = 0, DPR = 1, M = 0; // M = min(W,H)
+const F = (sz, w = 500) => `${w} ${sz}px MinBuri, sans-serif`;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const wcache = new Map();
+function cw(ch, font) { const k = font + ch; let w = wcache.get(k); if (w === undefined) { ctx.font = font; w = ctx.measureText(ch).width; wcache.set(k, w); } return w; }
+
+/* ---------- 원고 발췌 (텍스트 책) ---------- */
+const CH = [
+  { no: '01', title: '호흡하는 몸', syl: ['후', '우'], input: '누르기 · 숨',
+    hint: '숨을 내쉬면(또는 누르고 있으면) 한가운데 숨구멍이 열리고, 멈추면 닫힌다',
+    text: '우리는 매일 숨을 쉰다. 잠에서 깨어나 하루를 시작할 때도, 무언가에 몰두하고 있을 때도, 잠든 순간에도 호흡은 계속된다. 너무나 당연하게 반복되는 일이기에 우리는 평소 자신의 숨에 특별한 관심을 두지 않는다. 숨을 쉬는 것은 살아 있다는 뜻이 될 수 있고, 숨이 멈춘다는 건 생명의 끝을 나타내기도 한다. 공기는 코 또는 입을 통해 몸속으로 들어간다. 코로 들어온 공기는 비강을 지나면서 온도와 습도가 조절되고 일부 입자가 걸러진다. 이후 인두와 후두를 통과한 공기는 기관으로 이동한다. 기관은 가슴 안에서 좌우 기관지로 갈라지며, 기관지는 폐 내부에서 점차 작은 가지로 나뉜다. 작은 기관지에서 세기관지로 이어지는 통로의 끝에는 폐포가 존재한다. 폐포는 매우 얇은 벽으로 이루어진 미세한 공기주머니이며, 주변에 모세혈관이 촘촘하게 분포한다. 인간의 몸은 매번 동일한 숨을 복제하는 대신 그 순간에 필요한 호흡을 만들어낸다. ' },
+  { no: '02', title: '감정이 된 숨', syl: ['하', '아'], input: '움직이기',
+    hint: '빠르게 움직이면 숨이 가빠지고, 멈추면 한숨이 된다',
+    text: '한숨은 일상적인 호흡과 구별되는 호흡 행동이다 평소보다 깊은 들숨과 그에 이어지는 날숨 숨이 빨라지고 가슴이 답답해진다 숨은 보이지 않는다 그러나 우리가 느끼는 감정의 일부는 그 움직임에 흔적을 남긴다' },
+  { no: '03', title: '다른 생명들의 숨', syl: ['흐', '음'], input: '스크롤',
+    hint: '아래로 스크롤 — 숨은 한 방향으로만 흐른다',
+    stages: [
+      { name: '물고기', sub: '아가미', text: '물고기는 아가미로 물속에 녹아 있는 산소를 흡수한다 ' },
+      { name: '곤충', sub: '기관계', text: '곤충은 몸속에 뻗어 있는 기관계로 산소를 조직에 전달한다 ' },
+      { name: '새', sub: '단방향 흐름', text: '새의 폐에서는 공기가 대체로 일정한 방향으로 흐른다 ' },
+      { name: '식물', sub: '기공', text: '빛이 있는 동안에도 식물의 세포호흡은 멈추지 않는다 ' } ] },
+  { no: '04', title: '언어와 예술 속의 숨', syl: ['에', '효'], input: '키보드',
+    hint: '아무 키 — 글자　·　스페이스 — 쉼　·　엔터 — 숨 고르기',
+    text: '우리는 글을 읽을 때 숨을 쉰다. 소리 내어 읽을 때에는 문장의 길이에 따라 들숨과 날숨이 달라지고, 쉼표나 마침표에서 잠시 멈추기도 한다. 시의 문장 사이에 놓인 공백은 독자가 다음 말로 이동하기 전의 간격을 형성한다. 문자와 여백의 관계를 통해 글이 읽히는 순서와 속도, 멈춤의 위치를 조절한다.' },
+  { no: '05', title: '숨의 경계', syl: ['헉', '헉'], input: '숨',
+    hint: '마우스를 올리면 그 자리의 글이 숨을 참듯 조여들고, 떠나면 천천히 풀린다',
+    text: '숨을 참는 순간은 아무 일도 일어나지 않는 정적인 시간이 아니다. 겉으로는 멈춘 것처럼 보이는 호흡의 시간에도 신체는 계속해서 움직이고 있다.' }
+];
+
+/* ---------- 마이크 ---------- */
+const Mic = {
+  ok: false, an: null, buf: null, floor: 0, thr: 0.02, calibrated: false, level: 0, raw: 0, spaceDown: false,
+  async init() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();   // 누른 순간에 먼저 만들어야 (사파리 등) 소리가 막히지 않는다
+      ac.resume();
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const src = ac.createMediaStreamSource(s); this.an = ac.createAnalyser(); this.an.fftSize = 1024;
+      src.connect(this.an); this.buf = new Float32Array(this.an.fftSize); this.ok = true; this.ac = ac; await ac.resume();
+    } catch (e) { this.ok = false; console.warn('마이크를 쓸 수 없음:', e && e.name); }
+  },
+  rms() { if (!this.ok) return 0; this.an.getFloatTimeDomainData(this.buf); let s = 0; for (const v of this.buf) s += v * v; return Math.sqrt(s / this.buf.length); },
+  update(dt) {
+    let target = 0;
+    if (this.ok && this.calibrated) { this.raw = this.rms(); const th = Math.max(this.thr, 0.004); target = clamp((this.raw - th) / (th * 3), 0, 1) || 0; }
+    if (this.spaceDown) target = Math.max(target, 0.8);
+    const k = target > this.level ? 12 : 4;
+    this.level += (target - this.level) * Math.min(1, k * dt); if (!isFinite(this.level)) this.level = 0;
+  }
+};
+
+/* ---------- 공통 그리기 ---------- */
+function bg(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function circleStroke(x, y, r, col, lw = 1.2) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke(); }
+
+/* =========================================================
+   장면들
+   ========================================================= */
+let T = 0; // global time
+
+/* ---------- 원고 전문 ---------- */
+let BOOK = null;
+/* 조판 기준 — 책처럼 단을 나누고, 행간을 넉넉히, 자간을 살짝 연다 */
+const TY = {
+  fs() { return clamp(M * 0.0195, 14, 19); },
+  lh: 1.95,          // 행간
+  tr: 0.04,          // 자간 (em)
+  measure: 30,       // 한 단 글자 수
+};
+/* 글의 위계: 장 제목(아주 크게) > 꼭지 제목(크고 굵게) > 본문 > 주석 번호(작고 회색, 위첨자) */
+const HS = { head: 2.6, sec: 1.42, cite: 0.64 };
+function glyph(c, fs, s, b, g) { const tr = fs * TY.tr * s; return { ch: c, w: cw(c, F(fs * s, b ? 700 : 500)) + tr, b: b ? 1 : 0, s, g: g ? 1 : 0 }; }
+function textGlyphs(text, fs) {                    // 본문 글자 — [1] 같은 주석 번호는 작고 회색으로
+  const cite = new Uint8Array(text.length); for (const m of text.matchAll(/\[\d+\]/g)) cite.fill(1, m.index, m.index + m[0].length);
+  return [...text].map((c, k) => cite[k] ? glyph(c, fs, HS.cite, 0, 1) : glyph(c, fs, 1, 0, 0));
+}
+function bookChars(nos, fs, keep, head) {
+  const out = [];
+  nos.forEach((no, ci) => {
+    const ch = BOOK.find(c => c.no === no);
+    if (ci > 0) out.push({ nl: 3 });
+    if (head) { const t = CH.find(c => c.no === no).title; for (const c of t) out.push(glyph(c, fs, HS.head, 1)); out.push({ nl: 2 }); }
+    ch.sections.filter(s => !keep || keep.includes(s.title)).forEach((s, i) => {
+      if (i > 0) out.push({ nl: 2 });
+      if (ch.sections.length > 1) { for (const c of s.title) out.push(glyph(c, fs, HS.sec, 1)); out.push({ nl: 1 }); }
+      out.push(...textGlyphs(s.text, fs));
+    });
+  });
+  return out;
+}
+function frame_() { const mx = Math.max(28, W * 0.035), top = Math.max(76, H * 0.1), bot = H - Math.max(70, H * 0.09); return { mx, top, bot }; }
+
+/* 단 짜기: 글을 단과 쪽으로 흘리고, 숨구멍(hole)이 있으면 그 원을 피해 흐른다.
+   결과는 글자마다 목표 위치(내용 좌표). 스크롤은 그리기에서만 뺀다. */
+function setPage(cs, fs, hole) {
+  const { mx, top, bot } = frame_(), lh = fs * TY.lh, gap = fs * 2.6;
+  const avail = W - mx * 2, colW0 = fs * TY.measure;
+  const n = Math.max(1, Math.floor((avail + gap) / (colW0 + gap))), colW = (avail - gap * (n - 1)) / n;
+  const pageH = n > 1 ? Math.floor((bot - top) / lh) * lh : 1e7, pageGap = n > 1 ? H - pageH : 0;   // 단이 여럿이면 한 화면 = 한 쪽(넘기면 다음 쪽), 한 단이면 끊김 없이 이어진다
+  const pos = new Array(cs.length);
+  let i = 0, page = 0;
+  const fillSeg = (l, r, y) => {                       // 한 구간을 채우고 양끝맞춤
+    const seg = []; let w = 0, brk = 0;
+    while (i < cs.length && cs[i].ch === ' ' && !cs[i].nl) i++;
+    while (i < cs.length) {
+      const c = cs[i];
+      if (c.nl) { brk = c.nl; i++; break; }
+      if (w + c.w > r - l && seg.length) break;
+      seg.push(i); w += c.w; i++;
+    }
+    while (seg.length > 1 && cs[seg[seg.length - 1]].ch === ' ') w -= cs[seg.pop()].w;
+    const just = !brk && i < cs.length && seg.length > 1 && (r - l - w) < (r - l) * 0.35;
+    const gapx = just ? (r - l - w) / (seg.length - 1) : 0; let x = l;
+    for (const k of seg) { pos[k] = [x, y]; x += cs[k].w + gapx; }
+    return brk;
+  };
+  while (i < cs.length && page < 40) {
+    const py = top + page * (pageH + pageGap);
+    for (let c = 0; c < n && i < cs.length; c++) {
+      const l0 = mx + c * (colW + gap), r0 = l0 + colW;
+      for (let y = py + fs * 0.5; y < py + pageH && i < cs.length; y += lh) {
+        let brk = 0, j = i; while (j < cs.length && cs[j].ch === ' ') j++;
+        const s0 = j < cs.length && !cs[j].nl ? cs[j].s || 1 : 1;
+        if (s0 > 1.05) { if (y > py + fs) y += fs * (s0 - 1) * 1.1; else y += fs * (s0 - 1) * 0.5; }
+        if (hole && hole.r > fs && Math.abs(y - hole.y) < hole.r) {
+          const half = Math.sqrt(hole.r ** 2 - (y - hole.y) ** 2) + fs * 0.7, hl = hole.x - half, hr = hole.x + half;
+          const segs = [];
+          if (hl > l0) segs.push([l0, Math.min(r0, hl)]);
+          if (hr < r0) segs.push([Math.max(l0, hr), r0]);
+          for (const [a, b] of segs) if (b - a > fs * 2.5 && i < cs.length) { brk = fillSeg(a, b, y); if (brk) break; }
+        } else brk = fillSeg(l0, r0, y);
+        if (s0 > 1.05) y += fs * (s0 - 1) * 0.55;
+        if (brk > 1) y += lh * (brk - 1);
+      }
+    }
+    page++;
+  }
+  let maxY = top; for (const p of pos) if (p && p[1] > maxY) maxY = p[1];
+  return { pos, height: n > 1 ? page * (pageH + pageGap) - pageGap : maxY - top + lh * 2, top, stride: n > 1 ? pageH + pageGap : 0 };
+}
+/* 글자는 새 자리로 미끄러지듯 옮겨간다. 멀리 건너뛰는 글자는 그 자리에서 스며 나온다 */
+function makeTween() { return { x: [], y: [], a: [] }; }
+function tweenTo(tw, pos, dt, fs, speed = 7, noFade = false) {
+  const far = fs * TY.lh * 2.2, k = Math.min(1, dt * speed);
+  for (let i = 0; i < pos.length; i++) {
+    const p = pos[i]; if (!p) { tw.a[i] = 0; continue; }
+    if (tw.x[i] === undefined || Math.hypot(p[0] - tw.x[i], p[1] - tw.y[i]) > far) { const fresh = tw.x[i] === undefined; tw.x[i] = p[0]; tw.y[i] = p[1]; tw.a[i] = fresh || noFade ? 1 : 0; continue; }
+    tw.x[i] += (p[0] - tw.x[i]) * k; tw.y[i] += (p[1] - tw.y[i]) * k; tw.a[i] = Math.min(1, (tw.a[i] || 0) + dt * 2.5);
+  }
+}
+function drawGlyphs(cs, tw, fs, sy, off) {
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
+  let cur = '';
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i]; if (c.nl || c.ch === ' ' || tw.x[i] === undefined || !tw.a[i]) continue;
+    let x = tw.x[i], y = tw.y[i] - sy; if (y < -fs * 4 || y > H + fs * 4) continue;
+    if (off) { const o = off(x, y); if (!o) continue; x = o[0]; y = o[1]; }
+    const k = (c.s || 1) + '|' + c.b + '|' + c.g; if (k !== cur) { ctx.font = F(fs * (c.s || 1), c.b ? 700 : 500); ctx.fillStyle = c.g ? '#8c8c8c' : '#000'; cur = k; }
+    if (c.g) y -= fs * 0.32;
+    ctx.globalAlpha = tw.a[i] * smooth(36, 72, y); ctx.fillText(c.ch, x, y);
+  }
+  ctx.globalAlpha = 1;
+}
+function scrollable(o) {           // 휠로 읽기. 쪽(stride)이 있으면 책장처럼 한 쪽씩 넘긴다
+  o.sy = o.sy || 0; o.syT = o.syT || 0; o.acc = 0; o.lastFlip = 0;
+  o.wheel = dy => {
+    if (o.stride) {
+      const pages = Math.max(1, Math.round(((o.H || 0) + (H - o.stride)) / o.stride)), now = performance.now();
+      o.acc += dy; if (now - o.lastFlip < 450) { o.acc = 0; return; }
+      if (Math.abs(o.acc) > 60) { const p = clamp(Math.round(o.syT / o.stride) + Math.sign(o.acc), 0, pages - 1); o.syT = p * o.stride; o.acc = 0; o.lastFlip = now; }
+      return;
+    }
+    const max = Math.max(0, (o.H || 0) - (H - frame_().top * 1.2));
+    o.syT = clamp(o.syT + dy, 0, max);
+  };
+  o.scrollStep = dt => { o.sy += (o.syT - o.sy) * Math.min(1, dt * (o.stride ? 7 : 10)); };
+}
+
+/* 숨구멍: 면적을 보존하는 방사형 밀어내기 — 원 안의 글이 끊기거나 겹치지 않고 바깥으로 고르게 밀려난다 */
+function breathOff(cx, cy, R) {
+  const R2 = R * R;
+  return (x, y) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 0.001, s = Math.sqrt(d * d + R2) / d; return [cx + dx * s, cy + dy * s]; };
+}
+
+/* 원 둘레를 따라 글을 짠다 (레코드 라벨·원형 글줄처럼). 안쪽으로 고리를 더해가며 다 쓸 때까지 */
+function ringLayout(cs, cx, cy, R, gapR, startA = -Math.PI / 2) {
+  const out = []; let i = 0, r = R;
+  while (i < cs.length && r > gapR) {
+    let a = startA; const end = startA + Math.PI * 2 - 0.02;
+    while (i < cs.length) {
+      const c = cs[i]; if (c.nl) { i++; continue; }
+      const da = c.w / r; if (a + da > end) break;
+      out[i] = { a: a + da / 2, r }; a += da; i++;
+    }
+    r -= cs.fs * TY.lh * 0.9;
+  }
+  return out;
+}
+function drawRing(cs, lay, cx, cy, rot, fs) {
+  ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  let cur = -1;
+  for (let i = 0; i < cs.length; i++) {
+    const p = lay[i], c = cs[i]; if (!p || c.ch === ' ') continue;
+    if (c.b !== cur) { ctx.font = F(fs, c.b ? 700 : 500); cur = c.b; }
+    const a = p.a + rot, x = cx + Math.cos(a) * p.r, y = cy + Math.sin(a) * p.r;
+    ctx.setTransform(DPR * Math.cos(a + Math.PI / 2), DPR * Math.sin(a + Math.PI / 2), -DPR * Math.sin(a + Math.PI / 2), DPR * Math.cos(a + Math.PI / 2), DPR * x, DPR * y);
+    ctx.fillText(c.ch, 0, 0);
+  }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+
+/* ---------- 0. 표지 — 서문의 문장들이 고리를 따라 돈다. 문장마다 다섯 단계의 크기 중 하나 — 한 고리 안에서도 크기가 섞인다 ---------- */
+const Intro = {
+  bgc: '#fff', rings: [],
+  // 문장별 크기: XL · L · M · S · XS (서문 17문장)
+  CLS: ['XL', 'S', 'XS', 'M', 'S', 'XS', 'L', 'S', 'M', 'XS', 'S', 'XS', 'M', 'L', 'XS', 'M', 'S'],
+  layout() {
+    const sents = BOOK.find(c => c.no === '00').sections[0].text.split(/(?<=[.?!])\s+/).filter(Boolean);
+    ctx.font = F(M * 0.034, 700); const clear = ctx.measureText('숨에 관한 모든 것').width / 2 + M * 0.035;
+    for (let k = 1; k > 0.5; k -= 0.05) {                 // 안쪽 고리가 제목에 닿으면 전체를 조금씩 줄여 다시 짠다
+      const SZ = { XL: [M * 0.03 * k, 700], L: [M * 0.024 * k, 700], M: [M * 0.019 * k, 500], S: [Math.max(11, M * 0.0155 * k), 500], XS: [Math.max(9, M * 0.0112 * k), 400] };
+      const r = rng(17); let R = M * 0.44 - SZ.XL[0] * 0.5, ring = null; this.rings = [];
+      const newRing = fs => {
+        if (ring) R -= ring.fs * 0.6 + fs * 0.6 + SZ.S[0] * 0.7;
+        ring = { fs, R, cs: [], len: 0, a0: r() * Math.PI * 2, a: 0, w: (this.rings.length % 2 ? -1 : 1) * (0.012 + r() * 0.04 * (1 - fs / (M * 0.07))) };
+        this.rings.push(ring);
+      };
+      sents.forEach((t, si) => {
+        const cls = this.CLS[si] || 'S', [fs, wt] = SZ[cls], f = F(fs, wt), tr = fs * (fs > M * 0.03 ? 0.01 : TY.tr);
+        const cs = [...t].map(c => ({ ch: c, w: cw(c, f) + tr, f })), len = cs.reduce((a, c) => a + c.w, 0), sg = Math.max(fs, SZ.S[0]) * 2;
+        const need = (ring ? sg : 0) + len, fits = ring && cls !== 'XL' && ring.cls !== 'XL' && ring.len + need <= Math.PI * 2 * ring.R * 0.9 && Math.abs(Math.log(fs / ring.fs)) < 1.3;
+        if (!fits) newRing(fs); else { ring.cs.push({ ch: ' ', w: sg }); ring.len += sg; }
+        ring.cls = ring.cls || cls; if (fs > ring.fs) ring.fs = fs;
+        ring.cs.push(...cs); ring.len += len;
+      });
+      if (R - ring.fs * 0.6 > clear) break;
+    }
+  },
+  // 고리 전체가 숨 쉬듯 6초에 한 번 오므라들었다 부푼다 (바깥 고리가 조금씩 늦게 따라온다).
+  // 마우스를 올린 자리의 고리는 빨리 돌고, 원을 그리면(마우스·트랙패드) 그 방향으로 고리들이 감긴다.
+  spin: 0, hx: -1e4, hy: -1e4, v: null,
+  enter() { this.layout(); this.spin = 0; this.v = null; this.hx = this.hy = -1e4; this.rings.forEach(g => g.a = g.a0); setUI('', ''); },
+  update(dt) {
+    const d = Math.hypot(this.hx - W / 2, this.hy - H / 2);
+    this.rings.forEach((g, i) => {
+      const near = Math.exp(-(((d - g.R * this.br(i)) / (g.fs * 1.6 + 6)) ** 2));
+      g.boost = lerp(g.boost || 1, 1 + near * 7, Math.min(1, dt * 4));
+      g.a += (g.w * g.boost + this.spin * (0.6 + 0.4 * (i % 2 ? 0.6 : 1))) * dt;
+    });
+    this.spin *= Math.exp(-dt * 0.9);
+  },
+  move(x, y, dt) {
+    const px = this.hx, py = this.hy; this.hx = x; this.hy = y;
+    if (px < -1e3 || !dt) return;
+    const a0 = Math.atan2(py - H / 2, px - W / 2), a1 = Math.atan2(y - H / 2, x - W / 2);
+    let da = a1 - a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+    if (Math.hypot(x - W / 2, y - H / 2) > M * 0.08) this.spin = clamp(this.spin + da * 0.9, -3, 3);
+  },
+  gest(dx, dy) {                                   // 트랙패드로 원을 그리면 그 방향으로 감긴다
+    if (Math.hypot(dx, dy) < 1.2) return;
+    if (this.v) { const [vx, vy] = this.v, a = clamp(Math.atan2(vx * dy - vy * dx, vx * dx + vy * dy), -0.9, 0.9); this.spin = clamp(this.spin + a * 0.5, -3, 3); this.v = [vx * 0.4 + dx * 0.6, vy * 0.4 + dy * 0.6]; }
+    else this.v = [dx, dy];
+  },
+  br(i) { return 1 + 0.045 * Math.sin(T * Math.PI * 2 / 6 - i * 0.22); },
+  draw() {
+    bg('#fff');
+    const cx = W / 2, cy = H / 2; ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; let cur = '';
+    for (const [i, g] of this.rings.entries()) {
+      let a = g.a; const b = this.br(i), R = g.R * b;
+      for (const c of g.cs) {
+        const da = c.w / g.R, m = a + da / 2; a += da; if (c.ch === ' ') continue;
+        if (c.f !== cur) { ctx.font = c.f; cur = c.f; }
+        const x = cx + Math.cos(m) * R, y = cy + Math.sin(m) * R, q = m + Math.PI / 2, cs = Math.cos(q), sn = Math.sin(q);
+        ctx.setTransform(DPR * cs, DPR * sn, -DPR * sn, DPR * cs, DPR * x, DPR * y); ctx.fillText(c.ch, 0, 0);
+      }
+    }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.font = F(M * 0.034, 700); ctx.fillText('숨에 관한 모든 것', cx, cy - M * 0.008);
+    ctx.font = F(Math.max(11, M * 0.013), 500); ctx.globalAlpha = 0.55 + 0.45 * Math.cos(T * Math.PI * 2 / 4); ctx.fillText('누르면 시작', cx, cy + M * 0.04); ctx.globalAlpha = 1;
+  },
+  async down() { if (!Mic.ok) await Mic.init(); go(Mic.ok && !Mic.calibrated ? 1 : 2); }
+};
+
+/* ---------- 마이크 맞추기 ---------- */
+const Calib = {
+  bgc: '#fff', t: 0, S: [],
+  enter() { this.t = 0; this.S = []; setUI('', ''); },
+  update(dt) {
+    if (!Mic.ok || Mic.calibrated) return;
+    this.t += dt; this.S.push(Mic.rms());
+    if (this.t > 2) { const m = this.S.reduce((a, b) => a + b, 0) / this.S.length, sd = Math.sqrt(this.S.reduce((a, b) => a + (b - m) ** 2, 0) / this.S.length); Mic.thr = Math.max(m + sd * 3, m * 2.2, 0.006); Mic.calibrated = true; go(cur + 1); }
+  },
+  draw() { bg('#fff'); ctx.fillStyle = '#000'; ctx.font = F(Math.max(12, M * 0.016), 500); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.globalAlpha = clamp(1 - this.t / 2.4, 0, 1); ctx.fillText('2초 동안 숨을 참아 주세요', W / 2, H / 2); ctx.globalAlpha = 1; }
+};
+
+/* ---------- 01 호흡하는 몸 — 숨 / 누르기 : 숨을 내쉬면 글 한가운데 큰 숨구멍이 열리고, 글은 책처럼 그 원을 피해 다시 흐른다 ---------- */
+const Ch1 = {
+  bgc: '#fff', press: false, fs: 0, r: 0, rv: 0, cs: [], tw: makeTween(),
+  layout() { this.fs = TY.fs(); this.cs = bookChars(['01'], this.fs, null, true); const P = setPage(this.cs, this.fs, null); this.H = P.height; this.stride = P.stride; if (this.stride) this.syT = Math.round(this.syT / this.stride) * this.stride; this.tw = makeTween(); tweenTo(this.tw, P.pos, 1, this.fs); },
+  enter() { this.layout(); this.r = 0; this.rv = 0; this.sy = this.syT = 0; setUI(`01　${CH[0].title}`, ''); },
+  update(dt) {
+    this.scrollStep(dt);
+    const L = Math.max(this.press ? 0.8 : 0, Mic.level), max = M * 0.36;
+    const tgt = L > 0.05 ? max * (0.5 + 0.5 * L) : 0, k = L > 0.05 ? 2 : 1.1;
+    this.rv += ((tgt - this.r) * k * k - this.rv * 2 * k) * dt;      // 임계 감쇠: 부드럽게 열리고 닫힌다
+    this.r = Math.max(0, this.r + this.rv * dt);
+    const { top, bot } = frame_();
+    const P = setPage(this.cs, this.fs, this.r > this.fs ? { x: W / 2, y: (top + bot) / 2 + this.sy, r: this.r } : null);
+    this.H = P.height; tweenTo(this.tw, P.pos, 1, this.fs, 1, true);   // 매 순간 원을 피해 다시 짠다 (책의 글 흘리기처럼)
+  },
+  draw() { bg('#fff'); drawGlyphs(this.cs, this.tw, this.fs, this.sy); },
+  down() { this.press = true; }, up() { this.press = false; }
+};
+scrollable(Ch1);
+
+/* ---------- 02 감정이 된 숨 — (스스로 숨 쉬는 글) : 꼭지 하나가 정원(正圓) 안에 짜이고, 원은 저절로 아주 천천히 부풀고 오므라든다.
+   줄마다 글자 사이의 빈자리가 물결처럼 흘러다닌다 (antonin.work 레퍼런스). 위아래 휠로 다음 꼭지 ---------- */
+const Ch2 = {
+  bgc: '#fff', secs: [], k: 0, prev: -1, fadeT: 1, acc: 0,
+  layout() {
+    const ch = BOOK.find(c => c.no === '02'), { top, bot, mx } = frame_(), R = Math.min((bot - top) / 2, W / 2 - mx), LH = 1.72;   // 화면 높이를 꽉 채우는 원
+    this.R = R; this.cy = (top + bot) / 2;
+    this.secs = ch.sections.map(s => {
+      const n = s.text.length;
+      const lay = fs => {
+        const f = F(fs, 500), tr = fs * 0.06, lh = fs * LH, cs = [...s.text].map(c => ({ ch: c, w: cw(c, f) + tr }));
+        const lines = []; let q = 0;
+        for (let y = -R + lh / 2; y <= R - lh / 2 && q < cs.length; y += lh) {
+          const ey = Math.abs(y) + fs * 0.6, chord = 2 * Math.sqrt(Math.max(0, R * R - ey * ey)), cap = chord - fs * 1.2, L = { y, chord, cs: [], w: 0 };
+          while (q < cs.length && cs[q].ch === ' ' && !L.cs.length) q++;
+          while (q < cs.length && (L.w + cs[q].w <= cap || !L.cs.length)) { L.cs.push(cs[q]); L.w += cs[q].w; q++; }
+          lines.push(L);
+        }
+        return { ok: q >= cs.length, lines, fill: lines.length * lh / (2 * R) };
+      };
+      let fs = clamp(Math.sqrt(0.66 * Math.PI * R * R / (n * LH * 1.05)), 9, 24), best = null;
+      for (let t = 0; t < 40; t++) {                               // 원을 거의 다 채우는 가장 큰 글자 크기
+        const r = lay(fs);
+        if (r.ok) { best = { fs, lines: r.lines }; if (r.fill > 0.93) break; fs *= 1.025; } else { if (best) break; fs *= 0.97; }
+      }
+      fs = best.fs; const lines = best.lines;
+      const used = lines.filter(L => L.cs.length), lh = used.length > 1 ? used[1].y - used[0].y : 0, mid = (used[0].y + used[used.length - 1].y) / 2;
+      used.forEach(L => { const ey = Math.abs(L.y) + fs * 0.6; L.chord = 2 * Math.sqrt(Math.max(0, R * R - ey * ey)); });   // 글자 위아래 끝까지 원 안에
+      return { title: s.title, lines: used, fs };
+    });
+  },
+  // 원을 동심 띠로 나눈다. 숨을 후! 불면(누르기·스페이스도 숨으로 친다) 꼭지 내용에 맞는 몸짓으로 움직인다
+  //  1 한숨: 들숨에 원이 부풀고, 숨을 멈추면 띠 3개가 길게 한 바퀴 풀리며 가라앉는다 — 내쉰 자리에 회색 잔상이 쌓인다
+  //  2 왜 한숨을: 불수록 꽉 비틀려 조이고, 멈추면 탁 풀려 출렁 튕기며 돌아온다 (긴장 → 안도)
+  //  3 불안: 얇은 띠 12개가 잘게 떨린다
+  //  4 숨이 막힌다: 띠가 돌지 않고 좁아졌다 커졌다 띠용띠용 출렁인다
+  //  5 두려움: 불자마자 확 비틀린 채 얼어붙고, 숨을 멈춰야 풀린다 — 마우스를 원의 오른쪽에 두면 시계방향, 왼쪽에 두면 반대로
+  //  6 호흡을 바꾸면: 제각각 들쭉날쭉 돌다가 계속 불면 하나로 맞춰져 고요히 돈다
+  //  7 감정을 기록: 연한 글이 레코드판처럼 돌며 12시의 바늘을 지난 자리만 까맣게 새겨진다
+  MODES: [
+    { b: [0, 0.34, 0.68, 1], kind: 'sigh' },
+    { b: [0, 0.2, 0.36, 0.52, 0.68, 0.84, 1], kind: 'tension' },
+    { b: [0, 0.12, 0.2, 0.28, 0.36, 0.44, 0.52, 0.6, 0.68, 0.76, 0.84, 0.92, 1], kind: 'jitter' },
+    { b: [0, 0.2, 0.4, 0.6, 0.8, 1], kind: 'choke' },
+    { b: [0, 0.2, 0.36, 0.52, 0.68, 0.84, 1], kind: 'freeze' },
+    { b: [0, 0.2, 0.36, 0.52, 0.68, 0.84, 1], kind: 'sync' },
+    { b: [0, 0.2, 0.36, 0.52, 0.68, 0.84, 1], kind: 'record' },
+  ],
+  mode() { return this.MODES[this.k % this.MODES.length]; },
+  resetRot() {
+    const m = this.mode(); this.held = 0; this.wasOn = false; this.ink = null; this.trace = null; this.ftw = 0; this.fdir = 1; this.lastG = -9; this.gv = null;
+    this.rot = m.b.slice(1).map((_, i) => ({ a: 0, v: 0, s: 1, sv: 0, tgt: 0, la: null,
+      sp: (i % 2 ? -1 : 1) * (0.9 + ((i * 37) % 5) * 0.35), fz: (i % 2 ? -1 : 1) * (0.5 + ((i * 53) % 7) * 0.17) }));
+  },
+  enter() { this.layout(); this.k = 0; this.prev = -1; this.fadeT = 1; this.acc = 0; this.press = false; this.resetRot(); this.label(); },
+  label() { setUI(`02　${CH[1].title}　—　${this.secs[this.k].title}　${this.k + 1}/${this.secs.length}`, ''); },
+  down() { this.press = true; }, up() { this.press = false; },
+  wheel(dy) {
+    this.acc += dy; if (this.fadeT < 1) return;
+    const step = this.acc > 260 ? 1 : this.acc < -260 ? -1 : 0; if (!step) return;
+    this.acc = 0; const n = clamp(this.k + step, 0, this.secs.length - 1); if (n === this.k) return;
+    this.prev = this.k; this.k = n; this.fadeT = 0; this.resetRot(); this.label();
+  },
+  update(dt) {
+    this.fadeT = Math.min(1, this.fadeT + dt * 1.4);
+    const L = Math.max(this.press ? 0.8 : 0, Mic.level), on = L > 0.04, kind = this.mode().kind, TAU = Math.PI * 2, n = this.rot.length;
+    const released = this.wasOn && !on; this.wasOn = on;
+    this.held = on ? this.held + dt : 0;
+    const spring = (r, tgt, k, z = 1) => { r.v += ((tgt - r.a) * k * k - 2 * z * k * r.v) * dt; r.a += r.v * dt; };
+    const sspring = (r, tgt, k) => { r.sv += ((tgt - r.s) * k * k - 2 * k * r.sv) * dt; r.s += r.sv * dt; };
+    const near = r => Math.round(r.a / TAU) * TAU;
+    this.rot.forEach((r, i) => {
+      if (kind === 'sigh') {                       // 들숨: 부풂 / 날숨: 길게 한 바퀴
+        if (on) { sspring(r, 1 + 0.14 * L, 3); spring(r, r.tgt, 3); }
+        else { if (released) r.tgt = near(r) + (i % 2 ? -1 : 1) * TAU; sspring(r, 1, 1.6); spring(r, r.tgt, 1.3); }
+        return;
+      }
+      if (kind === 'tension') {                    // 점점 조여 비틀림 → 놓으면 출렁
+        const tw = Math.min(this.held * 0.45, 1.5) * (i % 2 ? -1 : 1) * (0.35 + i * 0.14);
+        if (on) { spring(r, tw, 6); sspring(r, 1 - 0.05 * Math.min(this.held * 0.45, 1.5), 5); }
+        else { spring(r, near(r), 5.5, 0.16); sspring(r, 1, 5); }
+        return;
+      }
+      if (kind === 'choke') {                      // 좁아졌다 커졌다 — 띠용띠용 (덜 감쇠된 용수철)
+        r.a = 0; r.v = 0;
+        const tgt = on ? 1 + L * 0.17 * Math.sin(T * 4.4 - i * 0.9) - L * 0.06 : 1, k = 9, z = on ? 0.35 : 0.12;
+        r.sv += ((tgt - r.s) * k * k - 2 * z * k * r.sv) * dt; r.s += r.sv * dt;
+        return;
+      }
+      if (kind === 'freeze') {                     // 그린 방향으로 금이 가듯 비틀려 멈춘다
+        const dir = PX >= W / 2 ? 1 : -1, tgt = on ? dir * r.fz * (0.6 + L * 0.8) : near(r);
+        spring(r, tgt, on ? 16 : 9); return;
+      }
+      if (kind === 'jitter') {
+        if (on) { r.v += (r.sp * L * 2.2 * Math.sin(T * (9 + i * 1.7) + i * 1.3) - r.v) * Math.min(1, dt * 12); r.a += r.v * dt; }
+        else spring(r, near(r), 11);
+        return;
+      }
+      if (kind === 'sync') {                       // 들쭉날쭉 → 하나로
+        if (on) {
+          const calm = smooth(1, 4.5, this.held), wild = r.sp * (1 + 0.9 * Math.sin(T * 2.3 + i * 2.1)) * 1.3;
+          r.v += (lerp(wild, 0.45, calm) * L - r.v) * Math.min(1, dt * 3); r.a += r.v * dt;
+        } else spring(r, near(r), 4);
+        return;
+      }
+      if (kind === 'record') {                     // 레코드판: 띠마다 다른 속도로 돌고, 멈추면 제자리로
+        if (on) { r.v += ((0.5 + ((i * 41) % 6) * 0.22) * L * 1.4 - r.v) * Math.min(1, dt * 3); r.a += r.v * dt; }
+        else spring(r, near(r), 2.2);
+        return;
+      }
+    });
+    if (kind === 'record') this.inkStep();
+    if (kind === 'sigh' && !on && this.rot.some(r => Math.abs(r.v) > 0.05)) this.stamp();   // 날숨이 지나간 자리를 남긴다
+  },
+  gest(dx, dy) {                                   // 5번 꼭지: 트랙패드로 그리는 원의 방향과 양 (원이면 true)
+    return false;   // (원 그리기 방향 조절은 호버 방향으로 바뀌어 쓰지 않음)
+    if (this.mode().kind !== 'freeze' || Math.hypot(dx, dy) < 1) return false;
+    if (!this.gv || T - this.lastGv > 0.3) { this.gv = [dx, dy]; this.lastGv = T; return false; }
+    const [vx, vy] = this.gv, a = clamp(Math.atan2(vx * dy - vy * dx, vx * dx + vy * dy), -0.9, 0.9);
+    this.gv = [vx * 0.4 + dx * 0.6, vy * 0.4 + dy * 0.6]; this.lastGv = T;
+    if (Math.abs(a) < 0.04 && T - this.lastG > 0.3) return false;            // 곧은 밀기는 넘기기로
+    this.ftw = clamp(this.ftw + a * 0.35, -2.4, 2.4); if (Math.abs(a) > 0.04) this.fdir = Math.sign(a); this.lastG = T; return true;
+  },
+  stamp() {                                        // 지금 각도의 원을 아주 옅게 찍어 잔상으로 쌓는다
+    const S = this.secs[this.k], img = this.cache(S), sz = img.width / DPR;
+    if (!this.trace || this.trace.width !== cv.width || this.trace.height !== cv.height) { this.trace = document.createElement('canvas'); this.trace.width = cv.width; this.trace.height = cv.height; }
+    const g = this.trace.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    this.paintBands(g, img, sz, this.mode().b, this.rot, 0.011);
+  },
+  inkStep() {                                      // 바늘(12시) 아래를 지나간 자리를 새긴다 — 원판 자체의 좌표에 기록
+    const S = this.secs[this.k], img = this.cache(S), sz = img.width / DPR, c0 = sz / 2, B = this.mode().b, R = this.R;
+    if (!this.ink || this.ink.width !== img.width) { this.ink = document.createElement('canvas'); this.ink.width = img.width; this.ink.height = img.height; this.rot.forEach(r => r.la = null); }
+    const g = this.ink.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    this.rot.forEach((r, i) => {
+      const la = -Math.PI / 2 - r.a;               // 바늘이 가리키는 원판 위의 각도
+      if (r.la === null) { r.la = la; return; }
+      let d = la - r.la; if (Math.abs(d) < 0.002) return;
+      const a0 = Math.min(la, r.la) - 0.02, a1 = Math.max(la, r.la) + 0.02, r0 = B[i] * R, r1 = B[i + 1] * R + 4;
+      g.save(); g.beginPath(); g.arc(c0, c0, r1, a0, a1); g.arc(c0, c0, r0, a1, a0, true); g.closePath(); g.clip();
+      g.drawImage(img, 0, 0, sz, sz); g.restore(); r.la = la;
+    });
+  },
+  cache(S) {                                       // 꼭지 하나를 원 모양으로 한 번만 짜 둔다 (양쪽 맞춤)
+    if (S.img && S.imgD === DPR && S.imgR === this.R) return S.img;
+    const R = this.R, pad = 4, size = Math.ceil((R + pad) * 2), oc = document.createElement('canvas');
+    oc.width = oc.height = Math.ceil(size * DPR); const g = oc.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.fillStyle = '#000'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.font = F(S.fs, 500);
+    const c0 = size / 2;
+    S.lines.forEach((L, li) => {
+      const last = li === S.lines.length - 1, lw = last ? L.w : Math.max(L.w, L.chord - S.fs * 0.9);
+      const gaps = L.cs.filter((c, q) => c.ch === ' ' && q > 0 && q < L.cs.length - 1).length, extra = lw - L.w;
+      let x = c0 - lw / 2; const y = c0 + L.y;
+      L.cs.forEach((c, q) => {
+        if (c.ch !== ' ') g.fillText(c.ch, x, y);
+        x += c.w + (gaps ? (c.ch === ' ' && q > 0 && q < L.cs.length - 1 ? extra / gaps : 0) : (q < L.cs.length - 1 ? extra / (L.cs.length - 1) : 0));
+      });
+    });
+    S.img = oc; S.imgD = DPR; S.imgR = R; return oc;
+  },
+  paintBands(g, img, sz, B, rot, alpha) {
+    const R = this.R, cx = W / 2, cy = this.cy;
+    g.globalAlpha = alpha;
+    for (let i = 0; i < B.length - 1; i++) {
+      const r = rot ? rot[i] : { a: 0, s: 1 }, s = r.s || 1;
+      const r0 = B[i] * R * s, r1 = (B[i + 1] * R + (i === B.length - 2 ? 4 : 0)) * s;
+      g.save(); g.beginPath(); g.arc(cx, cy, r1, 0, Math.PI * 2); if (r0 > 0) g.arc(cx, cy, r0, 0, Math.PI * 2, true); g.clip();
+      g.translate(cx, cy); g.rotate(r.a || 0); g.scale(s, s); g.drawImage(img, -sz / 2, -sz / 2, sz, sz); g.restore();
+    }
+    g.globalAlpha = 1;
+  },
+  draw() {
+    bg('#fff'); const e = smooth(0, 1, this.fadeT), m = this.mode();
+    if (this.prev >= 0 && e < 1) { const P = this.secs[this.prev], im = this.cache(P); this.paintBands(ctx, im, im.width / DPR, [0, 1], null, 1 - e); }
+    if (this.trace && m.kind === 'sigh') { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = e; ctx.drawImage(this.trace, 0, 0); ctx.restore(); }
+    const S = this.secs[this.k], img = this.cache(S), sz = img.width / DPR;
+    if (m.kind === 'record') {                     // 연한 원판 + 새겨진 자리 + 바늘
+      this.paintBands(ctx, img, sz, m.b, this.rot, e * 0.16);
+      if (this.ink) this.paintBands(ctx, this.ink, sz, m.b, this.rot, e);
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.globalAlpha = e; ctx.beginPath(); ctx.moveTo(W / 2, this.cy - this.R - 22); ctx.lineTo(W / 2, this.cy - this.R * 0.05); ctx.stroke(); ctx.globalAlpha = 1;
+    } else this.paintBands(ctx, img, sz, m.b, this.rot, e);
+    // 띠의 경계: 아주 가는 선. 움직일수록 또렷해진다
+    const act = this.rot.reduce((a, r) => Math.max(a, Math.abs(r.v) + Math.abs(r.sv || 0) * 3 + Math.abs(1 - r.s) * 4), 0);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 0.6; ctx.globalAlpha = 0.55 * Math.min(1, act * 0.8 + 0.25) * e;
+    m.b.slice(1).forEach((b, i) => { const s = this.rot[i].s || 1; ctx.beginPath(); ctx.arc(W / 2, this.cy, (b * this.R + (b === 1 ? 10 : 0)) * s, 0, Math.PI * 2); ctx.stroke(); });
+    ctx.globalAlpha = 1;
+  }
+};
+
+/* ---------- 03 다른 생명들의 숨 — 누르기 : 꼭지마다 하나의 나선(생명). 누르고 있는 동안 문장이 숨구멍에서 바깥으로 계속 자라고,
+   짧게 누르면 한 문장씩. 지나간 문장은 회색으로 물러나고, 지금 문장만 검게. 한 꼭지가 끝나면 오른쪽에 작게 수집된다 ---------- */
+const Ch3 = {
+  bgc: '#fff', secs: [], k: 0, shown: 0, tgt: 0, thumbs: [], sc: 1, hold: false, t0: 0, wait: 0,
+  layout() {
+    const ch = BOOK.find(c => c.no === '03'), fs = clamp(M * 0.018, 13, 17);
+    this.secs = ch.sections.map(s => {
+      const fT = F(fs * 1.35, 700), fR = F(fs, 500), tr = fs * TY.tr, cs = [];
+      for (const c of s.title) cs.push({ ch: c, w: cw(c, fT) + tr, b: 1 });
+      cs.push({ ch: ' ', w: fs * 2, b: 0 });
+      const ends = [cs.length];
+      for (let j = 0; j < s.text.length; j++) { const c = s.text[j]; cs.push({ ch: c, w: cw(c, fR) + tr, b: 0 }); if ('.?!'.includes(c) && (s.text[j + 1] === ' ' || j === s.text.length - 1) && !/\d/.test(s.text[j + 1] || '')) ends.push(cs.length); }
+      if (ends[ends.length - 1] !== cs.length) ends.push(cs.length);
+      let a = 0; const sAt = cs.map(c => { const o = a + c.w / 2; a += c.w; return o; });
+      return { title: s.title, cs, ends, sAt, fs, gap: fs * 2.3, r0: fs * 2.2 };   // 나선 사이(행간)를 넉넉히
+    });
+  },
+  enter() { this.layout(); this.k = 0; this.shown = 0; this.tgt = this.secs[0].ends[0]; this.thumbs = []; this.sc = 1; this.wait = 0; setUI(`03　${CH[2].title}`, ''); },
+  advance() {
+    const S = this.secs[this.k]; if (!S) return;
+    const nx = S.ends.find(e => e > this.tgt);
+    if (nx) { this.tgt = nx; return; }
+    this.thumbs.push({ img: this.render(S, 320), title: S.title, t: T });      // 꼭지 하나를 수집
+    this.k++; this.wait = 0.7;
+    if (this.k < this.secs.length) { this.shown = 0; this.tgt = this.secs[this.k].ends[0]; this.sc = 1; }
+  },
+  down() { this.hold = true; this.t0 = T; if (this.shown < this.tgt - 0.5) this.shown = this.tgt; else if (this.wait <= 0) this.advance(); },
+  up() { this.hold = false; },
+  update(dt) {
+    this.wait -= dt;
+    this.shown = Math.min(this.tgt, this.shown + dt * 70);
+    if (this.hold && T - this.t0 > 0.35 && this.shown >= this.tgt - 0.5 && this.wait <= 0) this.advance();   // 누르고 있으면 계속 숨을 내쉰다
+    const S = this.secs[this.k];
+    if (S && this.shown > 1) { const rr = this.place(S, Math.floor(this.shown) - 1)[1] + S.fs * 2, fit = Math.min(H * 0.44, W / 2 - clamp(M * 0.085, 54, 84) - 200); this.sc += (Math.min(1, fit / rr) - this.sc) * Math.min(1, dt * 2); }
+  },
+  place(S, i) { const b = S.gap / (Math.PI * 2), s = S.sAt[i], th = (-S.r0 + Math.sqrt(S.r0 * S.r0 + 2 * b * s)) / b; return [th, S.r0 + b * th]; },
+  paint(g, S, n, cx, cy, sc, live) {
+    g.textAlign = 'center'; g.textBaseline = 'middle'; let cur = '';
+    const curStart = live ? Math.max(...S.ends.filter(e => e < this.tgt), S.ends[0]) : 0, d = g === ctx ? DPR : 1;
+    for (let i = 0; i < n; i++) {
+      const c = S.cs[i]; if (c.ch === ' ') continue;
+      const [th, r] = this.place(S, i), a = th - Math.PI / 2, x = cx + Math.cos(a) * r * sc, y = cy + Math.sin(a) * r * sc;
+      const col = live && !c.b && i < curStart ? '#a8a8a8' : '#000', key = c.b + col;     // 지나간 문장은 회색
+      if (key !== cur) { g.font = F(S.fs * sc * (c.b ? 1.35 : 1), c.b ? 700 : 500); g.fillStyle = col; cur = key; }
+      const ang = a + Math.PI / 2, cs = Math.cos(ang), sn = Math.sin(ang);
+      g.setTransform(d * cs, d * sn, -d * sn, d * cs, d * x, d * y); g.fillText(c.ch, 0, 0);
+    }
+    g.setTransform(d, 0, 0, d, 0, 0);
+  },
+  render(S, size) {
+    const oc = document.createElement('canvas'); oc.width = oc.height = size; const g = oc.getContext('2d');
+    const last = this.place(S, S.cs.length - 1)[1] + S.fs * 2, sc = (size / 2 - 4) / last;
+    this.paint(g, S, S.cs.length, size / 2, size / 2, sc, false); return oc;
+  },
+  draw() {
+    bg('#fff');
+    const S = this.secs[this.k], thW = clamp(M * 0.085, 54, 84);
+    if (S) this.paint(ctx, S, Math.floor(this.shown), W / 2, H / 2, this.sc, true);
+    const x = W - Math.max(28, W * 0.035) - thW, y0 = H / 2 - (this.secs.length * (thW + 14)) / 2;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000'; ctx.font = F(Math.max(11, M * 0.012), 500);
+    this.thumbs.forEach((t, i) => { const a = clamp((T - t.t) * 2, 0, 1), y = y0 + i * (thW + 14); ctx.globalAlpha = a; ctx.drawImage(t.img, x, y, thW, thW); ctx.fillText(t.title, x - 10, y + thW / 2); });
+    ctx.globalAlpha = 1;
+  }
+};
+
+/* 4장은 사례(노래·작가·작품 8편)를 덜어내고, 이론과 각 갈래의 도입만 남긴다 */
+const CH4_KEEP = ['문장 속의 호흡', '노래가 된 숨', '문학 속의 숨', '예술의 재료가 된 숨'];
+
+/* ---------- 04 언어와 예술 속의 숨 — 키보드 : 아무 키 = 한 어절, 스페이스 = 쉼(여백), 엔터 = 행갈이. 내가 친 리듬대로 조판된다 ---------- */
+const Ch4 = {
+  bgc: '#fff', fs: 0, src: [], sp: 0, typed: [], pos: [], cur: [0, 0],
+  layout() {
+    this.fs = TY.fs(); const cs = bookChars(['04'], this.fs, CH4_KEEP); this.src = []; let w = null;
+    for (const c of cs) {
+      if (c.nl) { if (w) this.src.push(w), w = null; this.src.push({ br: c.nl }); continue; }
+      if (c.ch === ' ') { if (w) this.src.push(w), w = null; continue; }
+      (w = w || { cs: [], w: 0 }).cs.push(c); w.w += c.w;
+    }
+    if (w) this.src.push(w);
+    this.relay();
+  },
+  enter() { this.typed = []; this.sp = 0; this.sy = this.syT = 0; this.layout(); setUI(`04　${CH[3].title}`, ''); },
+  // 쉼이 길수록(숨을 오래 고를수록) 다음 어절이 크고 굵게 찍힌다. 빠르게 치면 작고 촘촘하게.
+  key(e) {
+    if (e.key === 'Enter') { e.preventDefault(); this.typed.push({ br: 1 }); this.relay(); return; }
+    if (e.key === ' ') { e.preventDefault(); this.typed.push({ gap: this.fs * 2.2 }); this.relay(); return; }
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    const pause = T - (this.lastK || 0); this.lastK = T;
+    const sf = 1;
+    while (this.sp < this.src.length && this.src[this.sp].br) this.typed.push(this.src[this.sp++]);
+    if (this.sp < this.src.length) { this.typed.push({ ...this.src[this.sp++], t: T, sf }); this.relay(); }
+  },
+  relay() {                                       // 친 순서대로 단에 흘려 짠다. 줄 높이는 그 줄의 가장 큰 어절을 따른다
+    const fs = this.fs, { mx, top, bot } = frame_(), gap = fs * 2.6, avail = W - mx * 2, colW0 = fs * TY.measure * 1.3;
+    const n = Math.max(1, Math.floor((avail + gap) / (colW0 + gap))), colW = (avail - gap * (n - 1)) / n, pageH = bot - top, sp = fs * 0.34;
+    const lines = []; let L = { items: [], w: 0, m: 1 };
+    const flush = () => { lines.push(L); L = { items: [], w: 0, m: 1 }; };
+    for (const t of this.typed) {
+      if (t.br) { if (L.items.length || L.w > 0) flush(); for (let q = 1; q < t.br; q++) flush(); continue; }
+      if (t.gap) { L.w += t.gap; if (L.w > colW) flush(); continue; }
+      const sf = t.sf || 1, ww = t.w * sf;
+      if (L.w > 0 && L.w + ww > colW) flush();
+      L.items.push({ t, x: L.w, sf }); L.w += ww + sp * sf; L.m = Math.max(L.m, sf * Math.max(...t.cs.map(c => c.s || 1)));
+    }
+    lines.push(L);
+    this.pos = []; let col = 0, page = 0, y = 0;
+    const ox = () => mx + col * (colW + gap), oy = () => top + page * (pageH + fs * 6);
+    for (const ln of lines) {
+      const h = fs * TY.lh * (0.55 + 0.45 * ln.m) + fs * (ln.m - 1) * 0.9;
+      if (y + h > pageH && y > 0) { y = 0; col++; if (col >= n) { col = 0; page++; } }
+      const base = oy() + y + h * 0.72;
+      for (const it of ln.items) {
+        const g = []; let gx = ox() + it.x;
+        for (const c of it.t.cs) { g.push([c, gx, base]); gx += c.w * it.sf; }
+        this.pos.push({ g, t: it.t.t, sf: it.sf });
+      }
+      ln.base = base; ln.x = ox() + ln.w; y += h;
+    }
+    const last = lines[lines.length - 1]; this.cur = [last.x, last.base]; this.H = (page + 1) * (pageH + fs * 6);
+    this.syT = Math.max(0, this.cur[1] - H * 0.62);
+  },
+  update(dt) { this.sy += (this.syT - this.sy) * Math.min(1, dt * 6); },
+  draw() {
+    bg('#fff'); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#000'; let cur = '';
+    for (const w of this.pos) {
+      const a = w.t ? clamp((T - w.t) * 10, 0, 1) : 1, sf = w.sf || 1;
+      for (const [c, x, y] of w.g) {
+        const yy = y - this.sy + (1 - a) * this.fs * 0.3; if (yy < -80 || yy > H + 80) continue;
+        const key = (c.s || 1) + '|' + c.b + '|' + c.g; if (key !== cur) { ctx.font = F(this.fs * (c.s || 1), c.b ? 700 : 500); ctx.fillStyle = c.g ? '#8c8c8c' : '#000'; cur = key; }
+        ctx.fillText(c.ch, x, c.g ? yy - this.fs * 0.42 : yy);
+      }
+    }
+    ctx.fillStyle = '#000'; if (Math.sin(T * 6) > 0) ctx.fillRect(this.cur[0], this.cur[1] - this.sy - this.fs * 0.85, 1.2, this.fs * 1.1);
+  },
+  wheel(dy) { this.syT = clamp(this.syT + dy, 0, Math.max(0, this.H - H * 0.5)); }
+};
+
+/* ---------- 05 숨의 경계 — 원 그리기 : 꼭지 4개가 짧은 단 4개로 나란히 짜인다. 트랙패드(두 손가락)나 마우스 드래그로 원을 그리면
+   읽는 순서대로 한 단씩 — 그 단의 글줄이 부채처럼 꺾이다가 제자리에서 가운데가 빈 고리로 닫힌다. 반대로 돌리면 풀린다.
+   네 단이 모두 고리가 되면 고리 넷이 표본처럼 나란히 남고, 마지막 문장만 떠오른다 ---------- */
+const TURNS5 = 2.5;
+// '숨을 참다' 발췌: 숨참기의 충돌 → 한계점(파크스) → 산소와 욕구의 어긋남 → 멈춘 듯 움직이는 몸 → 안전
+const KEEP5 = [0, 1, 2, 3, 4, 10, 11, 16, 17, 18, 19, 23, 24, 25, 26, 27, 28, 31, 34, 35, 36, 37];
+function trim5(t) { const ss = t.split(/(?<=[.?!])\s+/); return KEEP5.map(i => ss[i]).filter(Boolean).join(' ').replace(/\[\d+\]\s*/g, ''); }                                // 한 단이 고리가 되기까지 그려야 하는 원의 수
+const Ch5 = {
+  bgc: '#fff', L: 0, acc: 0, dir: 0, v: null, doneT: 0, press: false, lp: null, cols: [],
+  layout() {
+    const fs = this.fs = TY.fs(), ch = BOOK.find(c => c.no === '05'), sp = cw(' ', F(fs, 500)) + fs * TY.tr;
+    const { mx, top } = frame_(), gap = fs * 2.8, n4 = ch.sections.length, colW = (W - mx * 2 - gap * (n4 - 1)) / n4;
+    this.lh0 = fs * TY.lh; this.y0 = top + fs * HS.head * 3.0;
+    const R = Math.min(colW / 2, H * 0.3) * 0.96;
+    this.cols = ch.sections.map((S, si) => {
+      if (si === 0) S = { title: S.title, text: trim5(S.text) };      // '숨을 참다'만 다른 꼭지들과 비슷한 분량으로 줄인다
+      const lines = [];
+      const t = [...S.title].map(c => glyph(c, fs, HS.sec, 1)); lines.push({ cs: t, w: t.reduce((a, g) => a + g.w, 0) });
+      const gs = textGlyphs(S.text, fs), words = []; let w = [];
+      gs.forEach(g => { if (g.ch === ' ') { if (w.length) words.push(w); w = []; } else w.push(g); }); if (w.length) words.push(w);
+      let L = { cs: [], w: 0 };
+      for (const wd of words) {
+        const ww = wd.reduce((a, g) => a + g.w, 0);
+        if (L.cs.length && L.w + sp + ww > colW) { lines.push(L); L = { cs: [], w: 0 }; }
+        if (L.cs.length) { L.cs.push({ ch: ' ', w: sp }); L.w += sp; }
+        L.cs.push(...wd); L.w += ww;
+      }
+      lines.push(L);
+      lines.forEach(L => { let x = 0; L.cs.forEach(g => { g.x = x; x += g.w; }); });
+      const n = lines.length, u = Math.max(...lines.map(L => L.w)) / fs, fsF = R / (n * 1.3 / (2 * Math.PI) + u), lhF = fsF * 1.3;
+      return { lines, n, colW, sy: 0, syT: 0, maxS: Math.max(0, this.y0 + n * this.lh0 - H + top), x0: mx + si * (colW + gap), cx: mx + si * (colW + gap) + colW / 2, cy: H * 0.46, fsF, lhF, r: n * lhF / (2 * Math.PI), P: 0, c: 0 };
+    });
+    this.H = this.y0 + Math.max(...this.cols.map(c => c.n)) * this.lh0;
+    const txt = ch.sections[n4 - 1].text, k = txt.lastIndexOf('태어난 이후');
+    this.last = k >= 0 ? txt.slice(k) : txt.slice(-80);
+  },
+  enter() { this.layout(); this.L = this.acc = this.dir = this.doneT = 0; this.v = null; this.tc = null; this.sy = this.syT = 0; setUI(`05　${CH[4].title}`, ''); },
+  gest(dx, dy) {                                   // 누른 자리의 단에서 손이 그리는 회전량을 모은다 — 그 단만 원이 된다
+    const C = this.tc; if (this.doneT || !C) return;
+    if (Math.hypot(dx, dy) < 1.2) return;
+    if (this.v) {
+      const [vx, vy] = this.v, a = clamp(Math.atan2(vx * dy - vy * dx, vx * dx + vy * dy), -0.9, 0.9);
+      C.acc = (C.acc || 0) + a;
+      if (!C.dir && Math.abs(C.acc) > 1.4) C.dir = Math.sign(C.acc);
+      if (C.dir) { C.Pt = clamp(C.acc * C.dir / (Math.PI * 2 * TURNS5), 0, 1); if (C.Pt <= 0) { C.acc = 0; C.dir = 0; } else C.acc = C.Pt * Math.PI * 2 * TURNS5 * C.dir; }
+      else if (Math.abs(a) < 0.08) C.acc *= 0.9;                           // 곧은 끌기는 회전으로 치지 않는다
+      this.v = [vx * 0.4 + dx * 0.6, vy * 0.4 + dy * 0.6];
+    } else this.v = [dx, dy];
+  },
+  colAt(x) { let b = null, d = 1e9; for (const C of this.cols) { const q = Math.abs(x - (C.x0 + C.colW / 2)); if (q < d) { d = q; b = C; } } return b; },
+  down(x, y) { this.press = true; this.lp = [x, y]; this.v = null; this.tc = this.colAt(x); }, up() { this.press = false; this.lp = null; this.tc = null; },   // 원 그리기 = 그 단 위에서 누른 채로 원을 그린다
+  move(x, y) { if (!this.press || !this.lp) return; this.gest(x - this.lp[0], y - this.lp[1]); this.lp = [x, y]; },
+  update(dt) {
+    this.scrollStep(dt);
+    this.cols.forEach(C => {
+      C.sy += (C.syT - C.sy) * Math.min(1, dt * 10);
+      const t = C.Pt || 0; C.P += (t - C.P) * Math.min(1, dt * 3.5); if (Math.abs(t - C.P) < 1e-4) C.P = t;
+      if (C.P < 0.002) C.c = clamp((H / 2 + C.sy - this.y0) / this.lh0, 0, C.n - 1) / C.n;   // 지금 보고 있는 줄이 부채의 중심
+    });
+    if (this.cols.every(C => (C.Pt || 0) >= 1 && C.P > 0.995)) { this.doneT += dt; if (this.doneT > 8) go(cur + 1); }
+  },
+  draw() {
+    bg('#fff');
+    const fs = this.fs;
+    const ha = 1;
+    if (ha > 0) { ctx.globalAlpha = ha; ctx.fillStyle = '#000'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = F(fs * HS.head, 700); ctx.fillText(CH[4].title, this.cols[0].x0, this.y0 - fs * HS.head * 1.75); ctx.globalAlpha = 1; }
+    this.cols.forEach(C => this.drawCol(C));
+    const la = smooth(0, 1.5, this.doneT);
+    if (la > 0) {
+      const f = clamp(M * 0.019, 14, 20), maxW = Math.min(W * 0.5, 620), out = []; let L = '';
+      ctx.font = F(f, 500); for (const w of this.last.split(' ')) { const t = L ? L + ' ' + w : w; if (ctx.measureText(t).width > maxW && L) { out.push(L); L = w; } else L = t; } out.push(L);
+      ctx.globalAlpha = la; ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const lh2 = f * 1.9, y0 = Math.min(H - frame_().mx - out.length * lh2, this.cols[0].cy + Math.max(...this.cols.map(C => C.r + C.lines.reduce((m, L) => Math.max(m, L.w), 0) * C.fsF / this.fs)) + f * 5);
+      out.forEach((t, q) => ctx.fillText(t, W / 2, y0 + q * lh2)); ctx.globalAlpha = 1;
+    }
+  },
+  drawCol(C) {
+    const fs = this.fs, e = C.P, n = C.n;
+    if (e < 0.0015) { C.lines.forEach((L, j) => { const y = this.y0 + j * this.lh0 - C.sy, al = smooth(this.y0 - fs * 1.9, this.y0 - fs * 0.2, y); if (al > 0 && y < H + 40) { ctx.globalAlpha = al; this.line(L, C.x0, y, 0, 1); ctx.globalAlpha = 1; } }); return; }   // 위로 올라간 줄은 머리띠 아래에서 스러진다
+    const g = smooth(0, 0.62, e), k = lerp(1, C.fsF / fs, g), lh = lerp(this.lh0, C.lhF, g);
+    const Th = Math.PI * 2 * e, rho = n * lh / Th, c = C.c, jc = c * n, spin = this.doneT * 0.03;
+    const b1 = -Math.PI / 2 + Math.PI * 2 * c, be = smooth(0, 1, e), beta = b1 * be + spin;
+    const A0 = [C.x0, this.y0 + jc * this.lh0 - C.sy], A1 = [C.cx + C.r * Math.cos(b1 + spin), C.cy + C.r * Math.sin(b1 + spin)];
+    const px = lerp(A0[0], A1[0], be) - rho * Math.cos(beta), py = lerp(A0[1], A1[1], be) - rho * Math.sin(beta), D = Math.hypot(W, H);
+    C.lines.forEach((L, j) => {
+      if (!L.cs.length) return;
+      const a = beta + Th * (j / n - c), ca = Math.cos(a), sa = Math.sin(a), sx = px + rho * ca, sy = py + rho * sa, len = L.w * k;
+      if (Math.hypot(sx - W / 2, sy - H / 2) > D * 0.75 && Math.hypot(sx + ca * len - W / 2, sy + sa * len - H / 2) > D * 0.75) return;
+      this.line(L, sx, sy, a, k);
+    });
+  },
+  line(L, x, y, a, k) {                            // 한 줄을 각도 a 방향으로 쓴다
+    const ca = Math.cos(a), sa = Math.sin(a), fs = this.fs; let cur = '';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (const g of L.cs) {
+      if (g.ch === ' ') continue;
+      const key = g.s + '|' + g.b + '|' + g.g; if (key !== cur) { ctx.font = F(fs * g.s * k, g.b ? 700 : 500); ctx.fillStyle = g.g ? '#8c8c8c' : '#000'; cur = key; }
+      const d = g.x * k, up = g.g ? -fs * 0.32 * k : 0;
+      ctx.setTransform(DPR * ca, DPR * sa, -DPR * sa, DPR * ca, DPR * (x + ca * d - sa * up), DPR * (y + sa * d + ca * up));
+      ctx.fillText(g.ch, 0, 0);
+    }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+};
+scrollable(Ch5); Ch5.wheel = dy => { const S = Ch5.colAt(PX); if (S && S.P < 0.002) S.syT = clamp(S.syT + dy, 0, S.maxS); };   // 휠 = 커서가 놓인 단만 스크롤
+
+/* ---------- 끝 ---------- */
+const shots = [];
+function snap(i) {
+  const s = Math.min(W, H) * DPR, oc = document.createElement('canvas'); oc.width = oc.height = 600;
+  oc.getContext('2d').drawImage(cv, (cv.width - s) / 2, (cv.height - s) / 2, s, s, 0, 0, 600, 600);
+  shots[i] = oc.toDataURL('image/jpeg', 0.85);
+}
+const End = {
+  bgc: '#fff',
+  enter() {
+    setUI('', ''); endEl.style.display = 'flex'; nextBtn.style.opacity = 0;
+  },
+  leave() { endEl.style.display = 'none'; nextBtn.style.opacity = ''; },
+  draw() { bg('#fff'); }
+};
+document.getElementById('restart').onclick = () => go(0);
+
+/* =========================================================
+   흐름 · 입력
+   ========================================================= */
+const scenes = [Intro, Calib];
+const CHS = [Ch1, Ch2, Ch3, Ch4, Ch5], CHT = CH;
+scenes.push(...CHS);
+scenes.push(End);
+let cur = 0, fade = 0, pending = -1, turn = null;
+function setUI(h, t) { hud.textContent = h ? h + '　/ 05' : ''; hint.textContent = t; document.getElementById('brand').style.opacity = cur === 0 || scenes[cur] === End ? 0 : 1; }
+function go(n) { if (pending >= 0) return; n = clamp(n, 0, scenes.length - 1); if (n === cur && n !== 0) return; pending = n; }
+function doSwitch() {
+  const s = scenes[cur];
+  const chIdx = CHS.indexOf(s); if (chIdx >= 0) snap(chIdx);
+  s.leave && s.leave(); cur = pending; pending = -1; scenes[cur].enter && scenes[cur].enter();
+  card = null;   // (장 표지는 쓰지 않음 — 바탕색은 오른쪽 아래 숨 스위치로)
+}
+/* 장 사이의 숨 고르기: 검은 바탕에 흰 글씨로 장 번호·제목·꼭지들이 놓였다가, 가운데 숨구멍이 열리며 장이 드러난다 */
+let card = null; const CARD_HOLD = 2.0, CARD_OPEN = 1.1;
+function drawCard(dt) {
+  if (!card) return;
+  card.t += dt; const t = card.t; if (t > CARD_HOLD + CARD_OPEN) { card = null; return; }
+  const ch = CH[card.ci], bk = BOOK.find(b => b.no === ch.no), fa = smooth(0, 0.5, t);
+  const open = smooth(CARD_HOLD, CARD_HOLD + CARD_OPEN, t), hole = open * Math.hypot(W, H) * 0.55;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); if (hole > 0) ctx.arc(W / 2, H / 2, hole, 0, Math.PI * 2, true); ctx.clip('evenodd');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.globalAlpha = fa;
+  const big = clamp(M * 0.075, 34, 80), small = clamp(M * 0.016, 12, 15);
+  ctx.font = F(small * 1.15, 500); ctx.fillText(ch.no + '　/　05', W / 2, H / 2 - big * 1.35);
+  ctx.font = F(big, 700); ctx.fillText(ch.title, W / 2, H / 2);
+  const secs = bk.sections.map(x => x.title).filter(x => !(ch.no === '04' && !CH4_KEEP.includes(x)));
+  ctx.font = F(small, 400); ctx.fillStyle = '#8c8c8c';
+  secs.forEach((x, i) => { ctx.globalAlpha = fa * smooth(0.25 + i * 0.09, 0.6 + i * 0.09, t); ctx.fillText(x, W / 2, H / 2 + big * 1.1 + i * small * 2.1); });
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+function resize() {
+  DPR = Math.min(3, Math.max(2, window.devicePixelRatio || 1) * ((window.visualViewport && visualViewport.scale) || 1)); W = innerWidth; H = innerHeight; M = Math.min(W, H);   // 화면 밀도가 낮게 잡혀도 최소 2배로 그려서 글자가 뭉개지지 않게
+  cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  wcache.clear(); const s = scenes[cur]; s.layout && s.layout();
+}
+addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize);
+setInterval(() => { const d = Math.min(3, Math.max(2, window.devicePixelRatio || 1) * ((window.visualViewport && visualViewport.scale) || 1)); if (Math.abs(d - DPR) > 0.01) resize(); }, 1000);   // 확대·축소나 다른 모니터로 옮겨도 다시 선명하게
+cv.addEventListener('pointerdown', e => { PX = e.clientX; PY = e.clientY; if (card && card.t < CARD_HOLD) { card.t = CARD_HOLD; return; } const s = scenes[cur]; s.down && s.down(e.clientX, e.clientY); });
+addEventListener('pointerup', () => { const s = scenes[cur]; s.up && s.up(); });
+let lastMove = performance.now(); let PX = innerWidth / 2, PY = innerHeight / 2;
+addEventListener('pointermove', e => { PX = e.clientX; PY = e.clientY; const now = performance.now(), dt = (now - lastMove) / 1000; lastMove = now; const s = scenes[cur]; s.move && s.move(e.clientX, e.clientY, dt); });
+let swipe = 0, swipeT = 0;
+addEventListener('wheel', e => {
+  e.preventDefault();
+  if (card && card.t < CARD_HOLD) return;
+  if (scenes[cur] === Intro) { Intro.gest(e.deltaX, e.deltaY); return; }
+  if (scenes[cur] === Ch2 && Ch2.gest(e.deltaX, e.deltaY)) { swipe = 0; return; }   // 2장 두려움: 원 그리기는 넘기기가 아니다
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {          // 두 손가락으로 옆으로 밀기 = 책장 넘기기
+    const now = performance.now(); if (now - swipeT > 400) swipe = 0; swipeT = now; swipe += e.deltaX;
+    if (turn || pending >= 0) return;
+    if (swipe > 160) { swipe = 0; if (cur > 0 && scenes[cur] !== End) go(cur + 1); }
+    else if (swipe < -160) { swipe = 0; if (cur > 2) go(cur - 1); }
+    return;
+  }
+  const s = scenes[cur]; s.wheel && s.wheel(e.deltaY);
+}, { passive: false });
+addEventListener('keydown', e => {
+  if (card && card.t < CARD_HOLD && !e.key.startsWith('Arrow') && e.key !== 'Escape') { e.preventDefault(); return; }   // 장 표지 동안은 숨 고르기
+  if (e.key === 'ArrowRight') { go(cur + 1); return; }
+  if (e.key === 'ArrowLeft') { go(cur - 1); return; }
+  if (e.key === 'Escape') { go(0); return; }
+  if (e.key === ' ' && (scenes[cur] === Ch1 || scenes[cur] === Ch2)) { e.preventDefault(); Mic.spaceDown = true; return; }
+  const s = scenes[cur]; s.key && s.key(e);
+});
+addEventListener('keyup', e => { if (e.key === ' ') Mic.spaceDown = false; });
+nextBtn.addEventListener('click', e => { e.stopPropagation(); go(cur + 1); });
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+  Mic.update(dt);
+  const s = scenes[cur]; s.update && s.update(dt); s.draw();
+  drawCard(dt);
+  // 장면 전환: 책장을 넘기듯 — 이전 쪽이 오른쪽(또는 왼쪽) 끝에서부터 걷혀 나가며 새 쪽이 드러난다
+  if (turn) {
+    turn.t += dt / 0.75; const e = 1 - Math.pow(1 - Math.min(1, turn.t), 3), edge = turn.dir > 0 ? W * (1 - e) : W * e;
+    ctx.save(); ctx.beginPath(); if (turn.dir > 0) ctx.rect(0, 0, edge, H); else ctx.rect(edge, 0, W - edge, H); ctx.clip();
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(turn.img, 0, 0); ctx.restore();
+    if (turn.t < 1) { ctx.fillStyle = '#000'; ctx.fillRect(edge - 0.5, 0, 1, H); } else turn = null;
+  }
+  if (pending >= 0) {
+    const img = document.createElement('canvas'); img.width = cv.width; img.height = cv.height; img.getContext('2d').drawImage(cv, 0, 0);
+    const dir = pending >= cur ? 1 : -1; doSwitch(); turn = { img, t: 0, dir };
+  }
+  requestAnimationFrame(frame);
+}
+BOOK = window.BOOK_DATA;
+// 숨 스위치: 날숨 = 흰 바탕에 검은 글, 들숨 = 검은 바탕에 흰 글 (동그라미가 숨을 들이쉬듯 차오른다)
+(() => {
+  const btn = document.getElementById('breath'), lb = btn.querySelector('.lb');
+  const set = d => { document.documentElement.classList.toggle('dark', d); lb.textContent = d ? '들숨' : '날숨'; try { localStorage.setItem('soom-dark', d ? '1' : '0'); } catch (e) {} };
+  let d = false; try { d = localStorage.getItem('soom-dark') === '1'; } catch (e) {} set(d);
+  btn.addEventListener('pointerdown', e => e.stopPropagation());
+  btn.addEventListener('click', e => { e.stopPropagation(); set(!document.documentElement.classList.contains('dark')); btn.blur(); });
+})();
+Promise.all([...[400, 500, 700].map(w => document.fonts.load(`${w} 40px MinBuri`, '숨에 관한 모든 것'))]).finally(() => {
+  resize(); scenes[0].enter(); requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
